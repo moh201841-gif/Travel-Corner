@@ -3,7 +3,10 @@
  */
 import { z } from "zod";
 import { adminProcedure, publicProcedure, router } from "../_core/trpc";
-import { createEnquiry, getPublicCampaigns, getPublicOfferBySlug, getPublicSettings, getPublicUmrahProgramBySlug, listAdminOffers, listAdminUmrahPrograms, listPublicOffers, listPublicUmrahPrograms, replaceOfferRates, replaceUmrahRates, saveAdminOffer, saveAdminUmrahProgram, updateOfferMedia, updateOfferStatus, updateUmrahStatus } from "../db";
+import { createEnquiry, getPublicCampaigns, getPublicOfferBySlug, getPublicSettings, getPublicUmrahProgramBySlug, listAdminOffers, listAdminUmrahPrograms, listBrandAssets, listPublicOffers, listPublicReviews, listPublicUmrahPrograms, recordEnquiryNotification, replaceOfferRates, replaceUmrahRates, saveAdminOffer, saveAdminUmrahProgram, updateOfferMedia, updateOfferStatus, updateUmrahStatus } from "../db";
+import { notifyNewEnquiry } from "../_core/mailer";
+import { brandAssetMap } from "@shared/brandAssets";
+import { publicSettingsView } from "../_core/publicSettings";
 import { MAX_MEDIA_BYTES, isR2Configured, offerImageKey, putMedia, r2ConfigError, type MediaContentType } from "../_core/mediaStorage";
 import { MEDIA_STORAGE_UNCONFIGURED_ERR_MSG } from "@shared/const";
 
@@ -26,7 +29,27 @@ const adminUmrahRateSchema = z.object({ roomType: z.string().trim().min(2).max(6
 
 export const travelRouter = router({
   campaigns: publicProcedure.query(() => getPublicCampaigns()),
-  settings: publicProcedure.query(() => getPublicSettings()),
+  /**
+   * The agency's own details, for the public pages.
+   *
+   * Narrowed by `publicSettingsView`: the settings row also holds the notification address, the
+   * site URL and the legal-review state, which are operational and have no business being served to
+   * every visitor. Every field here is one the site is meant to display.
+   */
+  settings: publicProcedure.query(async () => publicSettingsView(await getPublicSettings())),
+
+  /**
+   * Published reviews. An empty array is the normal state until staff enter some, and the public
+   * section is hidden on an empty array rather than rendering an empty heading.
+   */
+  reviews: publicProcedure.query(() => listPublicReviews()),
+
+  /**
+   * Uploaded brand images, keyed by slot. A slot with nothing uploaded — or still pointing at the
+   * dead Manus storage — comes back as null, and the components render their own fallback instead
+   * of an image that 404s.
+   */
+  brandAssets: publicProcedure.query(async () => brandAssetMap(await listBrandAssets())),
   offers: publicProcedure.input(z.object({ destination: z.string().optional(), tag: z.string().optional(), adultsOnly: z.boolean().optional(), mealPlan: z.string().optional() }).optional()).query(({ input }) => listPublicOffers(input)),
   offerBySlug: publicProcedure.input(z.object({ slug: z.string().min(1).max(160) })).query(({ input }) => getPublicOfferBySlug(input.slug)),
   umrahPrograms: publicProcedure.query(() => listPublicUmrahPrograms()),
@@ -48,7 +71,27 @@ export const travelRouter = router({
     budget: blankAsMissing(z.string().trim().max(120)),
     language: z.enum(["ar", "en"]).optional(),
     travellerNotes: blankAsMissing(z.string().trim().max(3000)),
-  }).refine((data) => Boolean(data.phone || data.email || data.whatsapp), { message: "Provide a phone number, WhatsApp number, or email address." })).mutation(({ input }) => createEnquiry(input)),
+  }).refine((data) => Boolean(data.phone || data.email || data.whatsapp), { message: "Provide a phone number, WhatsApp number, or email address." })).mutation(async ({ input }) => {
+    const created = await createEnquiry(input);
+
+    // The enquiry is already saved. The notification is attempted after that and its failure is
+    // recorded rather than thrown: someone asking about a holiday must not see an error because the
+    // agency's mailbox password expired. The inbox shows "not notified" for anything that failed.
+    const settings = await getPublicSettings().catch(() => null);
+    const outcome = await notifyNewEnquiry(
+      { ...input, id: created.id, createdAt: new Date() },
+      settings?.notificationEmail
+    );
+    if (outcome.status === "sent") {
+      await recordEnquiryNotification(created.id, { sentAt: new Date() });
+    } else if (outcome.status === "failed") {
+      await recordEnquiryNotification(created.id, { error: outcome.error });
+    } else {
+      console.warn(`[Enquiry] #${created.id} stored but not notified: ${outcome.reason}`);
+    }
+
+    return created;
+  }),
   admin: router({
     offers: adminProcedure.query(() => listAdminOffers()),
     saveOffer: adminProcedure.input(adminOfferSchema).mutation(({ input }) => saveAdminOffer(input)),

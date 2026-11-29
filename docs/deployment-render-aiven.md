@@ -79,6 +79,22 @@ the setting silently inert. So a CA together with an IP address in `DATABASE_URL
 
    Also required: `JWT_SECRET`, `OWNER_OPEN_ID` (≤ 64 characters), `ADMIN_PASSWORD_HASH`,
    `VITE_APP_ID`, `NODE_ENV=production`. Do **not** set `PORT` — Render injects it.
+
+   | Variable | Value |
+   | --- | --- |
+   | `SITE_URL` | the service's public address, e.g. `https://travel-corner.onrender.com`, with no trailing slash |
+   | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_FROM` | sending details for the new-enquiry email; optional |
+
+   `SITE_URL` drives `/sitemap.xml`, `/robots.txt` and the canonical and hreflang tags. Without it
+   the site runs, but `/sitemap.xml` answers 503 and says why — a sitemap of relative URLs is
+   invalid, so serving nothing is better than serving one a search engine will reject and remember.
+   An administrator can also set it in the admin (Business details → Technical), which overrides
+   this and takes effect within a minute without a redeploy.
+
+   The SMTP variables are ordinary mailbox credentials, so no paid delivery service is needed; a
+   Gmail App Password works. *Where* the notification is sent is set in the admin, not here. With
+   `SMTP_HOST` unset nothing is sent, every enquiry is still saved, and the admin inbox says so
+   rather than letting staff assume somebody was notified.
 5. Health check path: `/`.
 
 ### 3. Migrations

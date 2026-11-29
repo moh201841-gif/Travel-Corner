@@ -5,6 +5,13 @@ import DashboardLayout from "@/components/DashboardLayout";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { AdminLogin } from "@/components/AdminLogin";
 import { canManageTravelContent } from "@/lib/travelAdminAccess";
+import {
+  AdminOnlyPanels,
+  BrandImagesPanel,
+  EnquiriesPanel,
+  PasswordPanel,
+  ReviewsPanel,
+} from "./AdminPanels";
 import { operatorErrorMessage } from "@/lib/adminErrors";
 import { MEDIA_STORAGE_UNCONFIGURED_ERR_MSG } from "@shared/const";
 import { headlinePriceToSubmit, initialHeadlineRate, isHeadlinePriceEditable } from "@/lib/offerHeadlinePrice";
@@ -137,4 +144,4 @@ function UmrahControl() {
  * unreachable. The password form therefore has to sit outside the layout. Once signed in, the
  * layout renders as before, which keeps logout and the dashboard chrome unchanged.
  */
-export function TravelAdminPage() { const { user, loading, refresh } = useAuth(); if (!loading && !user) return <AdminLogin onSignedIn={async () => { await refresh(); }} />; return <DashboardLayout>{loading ? <div className="admin-loading"><Loader2 size={24} />Checking administrator access…</div> : !canManageTravelContent(user) ? <div className="admin-offer-page"><div className="admin-error"><CircleAlert size={22} /><div><strong>Administrator access is required.</strong><p>This signed-in account cannot manage Travel Corner packages or Umrah programs.</p></div></div></div> : <div className="admin-offer-page"><header><div><span className="admin-kicker">Travel Corner control room</span><h1>Content & offer management</h1><p>Manage the public package and Umrah inventory behind the approved Travel Corner experience.</p></div><ShieldCheck size={26} /></header><div className="admin-notice"><ShieldCheck size={19} /><p>Publishing makes a record eligible for public browsing; valid date windows and passed departures automatically remove it from customer routes while it remains available here.</p></div><OffersControl /><UmrahControl /></div>}</DashboardLayout>; }
+export function TravelAdminPage() { const { user, loading, refresh } = useAuth(); if (!loading && !user) return <AdminLogin onSignedIn={async () => { await refresh(); }} />; return <DashboardLayout>{loading ? <div className="admin-loading"><Loader2 size={24} />Checking administrator access…</div> : !canManageTravelContent(user) ? <div className="admin-offer-page"><div className="admin-error"><CircleAlert size={22} /><div><strong>Administrator access is required.</strong><p>This signed-in account cannot manage Travel Corner packages or Umrah programs.</p></div></div></div> : <div className="admin-offer-page"><header><div><span className="admin-kicker">Travel Corner control room</span><h1>Content & offer management</h1><p>Manage the public package and Umrah inventory behind the approved Travel Corner experience.</p></div><ShieldCheck size={26} /></header><div className="admin-notice"><ShieldCheck size={19} /><p>Publishing makes a record eligible for public browsing; valid date windows and passed departures automatically remove it from customer routes while it remains available here.</p></div><OffersControl /><UmrahControl /><EnquiriesPanel /><ReviewsPanel /><BrandImagesPanel /><AdminOnlyPanels user={user} /><PasswordPanel /></div>}</DashboardLayout>; }

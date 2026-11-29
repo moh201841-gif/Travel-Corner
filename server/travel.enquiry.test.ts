@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { TrpcContext } from "./_core/context";
 
 const createEnquiryMock = vi.hoisted(() => vi.fn());
-const getPublicSettingsMock = vi.hoisted(() => vi.fn());
+const getPublicSettingsMock = vi.hoisted(() => vi.fn(async () => null));
+const recordEnquiryNotificationMock = vi.hoisted(() => vi.fn(async () => undefined));
 
 vi.mock("./db", () => ({
   createEnquiry: createEnquiryMock,
@@ -12,8 +13,11 @@ vi.mock("./db", () => ({
   getPublicSettings: getPublicSettingsMock,
   getPublicUmrahProgramBySlug: vi.fn(),
   listAdminOffers: vi.fn(),
+  listBrandAssets: vi.fn(async () => []),
   listPublicOffers: vi.fn(),
+  listPublicReviews: vi.fn(async () => []),
   listPublicUmrahPrograms: vi.fn(),
+  recordEnquiryNotification: recordEnquiryNotificationMock,
   updateOfferStatus: vi.fn(),
 }));
 

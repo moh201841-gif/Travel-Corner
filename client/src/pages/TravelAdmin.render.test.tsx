@@ -52,6 +52,10 @@ const ADMIN: User = {
   role: "admin",
   createdAt: new Date(),
   updatedAt: new Date(),
+  passwordHash: null,
+  mustChangePassword: false,
+  passwordChangedAt: null,
+  isActive: true,
   lastSignedIn: new Date(),
 };
 

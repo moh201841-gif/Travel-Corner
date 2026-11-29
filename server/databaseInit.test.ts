@@ -90,9 +90,11 @@ function declaredTables(): Map<string, string[]> {
  * turn the comparisons below into empty loops. Adding a table means adding it here as well.
  */
 const EXPECTED_TABLES = [
+  "brandAssets",
   "campaigns",
   "enquiries",
   "offerRatePeriods",
+  "reviews",
   "siteSettings",
   "travelOffers",
   "umrahPrograms",

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" role="img" aria-label="Travel Corner">
+  <!--
+    Fallback social-sharing image, used until one is uploaded in the admin (slot "social-card").
+    A plain brand-coloured card with the wordmark: no photograph, no claim, nothing invented.
+  -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#102C36"/>
+      <stop offset="1" stop-color="#1B4150"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <path d="M96 96h90M96 96v90" stroke="#E56F55" stroke-width="10" stroke-linecap="square" fill="none"/>
+  <path d="M1104 534h-90M1104 534v-90" stroke="#E56F55" stroke-width="10" stroke-linecap="square" fill="none"/>
+  <text x="600" y="300" font-family="Manrope, 'Segoe UI', system-ui, sans-serif" font-size="96" font-weight="800" letter-spacing="-4" text-anchor="middle" fill="#F5F0E7">Travel Corner</text>
+  <rect x="540" y="340" width="120" height="4" fill="#E56F55"/>
+  <text x="600" y="404" font-family="Manrope, 'Segoe UI', system-ui, sans-serif" font-size="30" font-weight="500" text-anchor="middle" fill="#A9C0C4">Egypt holidays &amp; Umrah travel planning</text>
+</svg>

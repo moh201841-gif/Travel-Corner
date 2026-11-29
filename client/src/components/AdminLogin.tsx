@@ -9,6 +9,7 @@ import { useState, type FormEvent } from "react";
 import { Loader2, LogIn, ShieldCheck } from "lucide-react";
 
 export function AdminLogin({ onSignedIn }: { onSignedIn: () => void | Promise<void> }) {
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -24,7 +25,9 @@ export function AdminLogin({ onSignedIn }: { onSignedIn: () => void | Promise<vo
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify({ password }),
+        // The email is omitted entirely when left blank, which selects the owner login configured
+        // on the server. Sending an empty string would instead look up an account with no address.
+        body: JSON.stringify(email.trim() === "" ? { password } : { email: email.trim(), password }),
       });
 
       if (response.ok) {
@@ -32,6 +35,7 @@ export function AdminLogin({ onSignedIn }: { onSignedIn: () => void | Promise<vo
         await onSignedIn();
         return;
       }
+      // 403 is what the server answers for an account that exists but may not reach the admin.
 
       // The server deliberately returns generic messages; surface them as-is.
       const body = (await response.json().catch(() => null)) as { error?: string } | null;
@@ -59,12 +63,27 @@ export function AdminLogin({ onSignedIn }: { onSignedIn: () => void | Promise<vo
           </div>
           <ShieldCheck size={22} />
         </div>
+        <p className="admin-login-hint">
+          Staff sign in with their own email address and password. Leave the email blank to use the
+          owner password set on the server.
+        </p>
         <div className="admin-form-grid">
+          <label>
+            Email address
+            <input
+              autoComplete="username"
+              dir="ltr"
+              disabled={busy}
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="you@example.com"
+              type="email"
+              value={email}
+            />
+          </label>
           <label>
             Password
             <input
               autoComplete="current-password"
-              autoFocus
               disabled={busy}
               onChange={(event) => setPassword(event.target.value)}
               required

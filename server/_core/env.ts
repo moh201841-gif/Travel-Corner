@@ -1,3 +1,5 @@
+import { normalizeSiteUrl } from "@shared/seo";
+
 /** Session cookie SameSite policy. Narrow type so an unexpected value cannot reach Express. */
 export type SessionSameSite = "lax" | "strict" | "none";
 
@@ -40,6 +42,21 @@ function readToken(name: string): string {
   const raw = (process.env[name] ?? "").trim();
   const unquoted = raw.match(/^(["'])(.*)\1$/);
   return unquoted ? unquoted[2]!.trim() : raw;
+}
+
+/** Read a boolean-ish variable. Accepts 1/true/yes/on, case-insensitively. */
+function readBoolean(name: string, fallback: boolean): boolean {
+  const raw = (process.env[name] ?? "").trim().toLowerCase();
+  if (raw === "") return fallback;
+  return raw === "1" || raw === "true" || raw === "yes" || raw === "on";
+}
+
+/** SMTP port. 587 (STARTTLS) is the near-universal default for authenticated submission. */
+function readSmtpPort(): number {
+  const raw = (process.env.SMTP_PORT ?? "").trim();
+  if (!/^\d+$/.test(raw)) return 587;
+  const port = Number(raw);
+  return port > 0 && port <= 65535 ? port : 587;
 }
 
 /**
@@ -86,4 +103,27 @@ export const ENV = {
   r2PublicBaseUrl: (process.env.R2_PUBLIC_BASE_URL ?? "").trim().replace(/\/+$/, ""),
   /** Trusted reverse-proxy hop count used to identify clients for rate limiting. 0 = trust none. */
   trustedProxyHops: readTrustedProxyHops(),
+
+  /**
+   * Absolute origin of the live site, e.g. https://travel-corner.onrender.com.
+   *
+   * Canonical tags, hreflang tags, robots.txt and sitemap.xml all need absolute URLs — a relative
+   * `<loc>` makes a sitemap invalid and a relative canonical tag is ignored. The site settings row
+   * can override this from the admin; this is the deployment-level default so the first deploy is
+   * already correct.
+   */
+  siteUrl: normalizeSiteUrl(readToken("SITE_URL")),
+
+  /**
+   * SMTP for new-enquiry notifications. Any ordinary mailbox provider works, including a free one,
+   * so no paid delivery service is required. With SMTP_HOST unset, nothing is sent and the enquiry
+   * is still stored — a notification is never allowed to fail the visitor's form submission.
+   */
+  smtpHost: readToken("SMTP_HOST"),
+  smtpPort: readSmtpPort(),
+  smtpSecure: readBoolean("SMTP_SECURE", false),
+  smtpUser: readToken("SMTP_USER"),
+  smtpPassword: process.env.SMTP_PASSWORD ?? "",
+  /** The From address. Falls back to SMTP_USER, which most providers require it to match anyway. */
+  smtpFrom: readToken("SMTP_FROM") || readToken("SMTP_USER"),
 };

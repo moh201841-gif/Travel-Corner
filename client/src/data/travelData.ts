@@ -11,7 +11,7 @@ export interface Destination {
   region: Localized;
   name: Localized;
   hook: Localized;
-  image: string;
+  imageSlot: BrandSlot;
   imageAlt: Localized;
 }
 
@@ -27,20 +27,34 @@ export interface TravelPackage {
   inclusions: Localized[];
   exclusions: Localized[];
   itinerary: Array<{ day: Localized; title: Localized; detail: Localized }>;
-  image: string;
-  gallery: string[];
+  imageSlot: BrandSlot;
+  gallerySlots: BrandSlot[];
 }
 
-export const assetUrls = {
-  hero: "/manus-storage/travel-corner-hero_7b834ed9.jpg",
-  alps: "/manus-storage/travel-corner-paris-alps_6e640794.jpg",
-  maldives: "/manus-storage/travel-corner-maldives_08394876.jpg",
-  dubai: "/manus-storage/travel-corner-dubai_9f765ca5.jpg",
-  mark: "/manus-storage/travel-corner-official-logo_25ee64eb.jpg",
-  sharm: "/manus-storage/travel-corner-sharm-editorial_a1a4794f.jpg",
-  hurghada: "/manus-storage/travel-corner-hurghada-editorial_79677206.jpg",
-  umrah: "/manus-storage/travel-corner-umrah-editorial_32b3518d.jpg",
-};
+/**
+ * Brand image *slots*, not URLs.
+ *
+ * These used to be `/manus-storage/...` paths. That storage was retired with the move off Manus, so
+ * every one of them returned 404 — the logo, the hero and six editorial photographs, requested on
+ * every page load. They are now slot keys: the owner uploads an image per slot in the admin, and
+ * until then `<BrandPhoto>` renders a plain brand panel and `<BrandLockup>` renders the wordmark on
+ * its own. Nothing here is a URL any more, so no dead reference can come back.
+ *
+ * The slots themselves are defined in shared/brandAssets.ts, which also records which Manus file
+ * each one replaces so the owner can recognise what to re-upload.
+ */
+export const brandSlots = {
+  hero: "hero",
+  alps: "alps",
+  maldives: "maldives",
+  dubai: "dubai",
+  logo: "logo",
+  sharm: "sharm",
+  hurghada: "hurghada",
+  umrah: "umrah",
+} as const;
+
+export type BrandSlot = (typeof brandSlots)[keyof typeof brandSlots];
 
 export const destinations: Destination[] = [
   {
@@ -48,7 +62,7 @@ export const destinations: Destination[] = [
     region: { en: "Egypt holidays", ar: "عطلات مصر" },
     name: { en: "Sharm El Sheikh", ar: "شرم الشيخ" },
     hook: { en: "Red Sea stays with clear hotel, board, transfer, and date information.", ar: "إقامات البحر الأحمر مع معلومات واضحة عن الفندق والوجبات والانتقالات والتواريخ." },
-    image: assetUrls.sharm,
+    imageSlot: brandSlots.sharm,
     imageAlt: { en: "A calm Red Sea bay near Sharm El Sheikh", ar: "خليج هادئ على البحر الأحمر بالقرب من شرم الشيخ" },
   },
   {
@@ -56,7 +70,7 @@ export const destinations: Destination[] = [
     region: { en: "Egypt holidays", ar: "عطلات مصر" },
     name: { en: "Hurghada", ar: "الغردقة" },
     hook: { en: "Structured beach-holiday offers across Al Ahyaa, Sahl Hasheesh, and the Promenade.", ar: "عروض عطلات شاطئية منظمة عبر الأحياء وسهل حشيش والممشى السياحي." },
-    image: assetUrls.hurghada,
+    imageSlot: brandSlots.hurghada,
     imageAlt: { en: "A quiet Hurghada shoreline in warm morning light", ar: "شاطئ هادئ في الغردقة بضوء صباح دافئ" },
   },
   {
@@ -64,7 +78,7 @@ export const destinations: Destination[] = [
     region: { en: "Umrah", ar: "العمرة" },
     name: { en: "Umrah programs", ar: "برامج العمرة" },
     hook: { en: "A respectful program view with stays, flight notes, and room-type pricing kept distinct.", ar: "عرض محترم للبرامج مع الإقامات وملاحظات الطيران وأسعار أنواع الغرف بشكل واضح." },
-    image: assetUrls.umrah,
+    imageSlot: brandSlots.umrah,
     imageAlt: { en: "A calm architectural approach around Masjid al-Haram at dawn", ar: "مشهد معماري هادئ حول المسجد الحرام وقت الفجر" },
   },
 ];
@@ -100,8 +114,8 @@ export const packages: TravelPackage[] = [
       { day: { en: "Day 02", ar: "اليوم 02" }, title: { en: "Follow the lake line", ar: "على امتداد البحيرة" }, detail: { en: "Build your day around a scenic connection and a place worth lingering in.", ar: "صمّم يومك حول رحلة خلابة ومكان يستحق البقاء فيه." } },
       { day: { en: "Day 03", ar: "اليوم 03" }, title: { en: "Choose your altitude", ar: "اختر ارتفاعك" }, detail: { en: "A flexible mountain day shaped around your pace, weather, and interests.", ar: "يوم جبلي مرن يتشكل وفق سرعتك والطقس واهتماماتك." } },
     ],
-    image: assetUrls.alps,
-    gallery: [assetUrls.alps, assetUrls.hero, assetUrls.dubai],
+    imageSlot: brandSlots.alps,
+    gallerySlots: [brandSlots.alps, brandSlots.hero, brandSlots.dubai],
   },
   {
     slug: "maldives-honeymoon-sample",
@@ -133,8 +147,8 @@ export const packages: TravelPackage[] = [
       { day: { en: "Day 02", ar: "اليوم 02" }, title: { en: "The water is the plan", ar: "الماء هو الخطة" }, detail: { en: "Leave room for water time, one memorable meal, and very little else.", ar: "اتركا مساحة للوقت على الماء ووجبة لا تُنسى والقليل جداً من غير ذلك." } },
       { day: { en: "Day 03", ar: "اليوم 03" }, title: { en: "A shared occasion", ar: "مناسبة مشتركة" }, detail: { en: "A private celebration moment designed around the way you want to remember it.", ar: "لحظة احتفال خاصة تُصمم بالطريقة التي تودان تذكرها بها." } },
     ],
-    image: assetUrls.maldives,
-    gallery: [assetUrls.maldives, assetUrls.hero, assetUrls.alps],
+    imageSlot: brandSlots.maldives,
+    gallerySlots: [brandSlots.maldives, brandSlots.hero, brandSlots.alps],
   },
   {
     slug: "dubai-city-break-sample",
@@ -166,8 +180,8 @@ export const packages: TravelPackage[] = [
       { day: { en: "Day 02", ar: "اليوم 02" }, title: { en: "Frame the city", ar: "شاهد المدينة من زاويتك" }, detail: { en: "Choose one architectural moment, one local table, and time to wander.", ar: "اختر لحظة معمارية ووجبة محلية ووقتاً للتجول." } },
       { day: { en: "Day 03", ar: "اليوم 03" }, title: { en: "A cooler evening", ar: "مساء ألطف" }, detail: { en: "Save the city’s better rhythm for the evening.", ar: "احتفظ بإيقاع المدينة الأجمل للمساء." } },
     ],
-    image: assetUrls.dubai,
-    gallery: [assetUrls.dubai, assetUrls.hero, assetUrls.maldives],
+    imageSlot: brandSlots.dubai,
+    gallerySlots: [brandSlots.dubai, brandSlots.hero, brandSlots.maldives],
   },
 ];
 

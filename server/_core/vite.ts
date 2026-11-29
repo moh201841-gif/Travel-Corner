@@ -12,6 +12,7 @@ import { nanoid } from "nanoid";
 import path from "path";
 import { createServer as createViteServer } from "vite";
 import viteConfig from "../../vite.config";
+import { renderDocument } from "./serveStatic";
 
 export async function setupVite(app: Express, server: Server) {
   const serverOptions = {
@@ -45,7 +46,10 @@ export async function setupVite(app: Express, server: Server) {
         `src="/src/main.tsx"`,
         `src="/src/main.tsx?v=${nanoid()}"`
       );
-      const page = await vite.transformIndexHtml(url, template);
+      const transformed = await vite.transformIndexHtml(url, template);
+      // The same per-route tags production serves. Without this the page tags would only ever be
+      // exercised in production, where a mistake in them is hardest to notice.
+      const page = await renderDocument(transformed, url);
       res.status(200).set({ "Content-Type": "text/html" }).end(page);
     } catch (e) {
       vite.ssrFixStacktrace(e as Error);

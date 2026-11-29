@@ -20,10 +20,18 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 
 const upsertUser = vi.fn();
 const getUserByOpenId = vi.fn();
+const getStaffByEmail = vi.fn(async () => undefined);
+const getPublicSettings = vi.fn(async () => null);
+const listBrandAssets = vi.fn(async () => []);
 
 vi.mock("./db", () => ({
   upsertUser: (...args: unknown[]) => upsertUser(...args),
   getUserByOpenId: (...args: unknown[]) => getUserByOpenId(...args),
+  // The login route takes the staff-account path whenever an email is supplied; the page-tag
+  // injection reads these two. Mocked so this file stays a routing and cookie test.
+  getStaffByEmail: (...args: unknown[]) => getStaffByEmail(...(args as [])),
+  getPublicSettings: (...args: unknown[]) => getPublicSettings(...(args as [])),
+  listBrandAssets: (...args: unknown[]) => listBrandAssets(...(args as [])),
 }));
 
 import { DEFAULT_PORT, parsePort, shouldScanForPort } from "./_core/port";
@@ -43,6 +51,10 @@ const ADMIN_ROW = {
   role: "admin" as const,
   createdAt: new Date(),
   updatedAt: new Date(),
+  passwordHash: null,
+  mustChangePassword: false,
+  passwordChangedAt: null,
+  isActive: true,
   lastSignedIn: new Date(),
 };
 
@@ -131,6 +143,12 @@ afterAll(() => {
 afterEach(() => {
   upsertUser.mockReset();
   getUserByOpenId.mockReset();
+  getStaffByEmail.mockReset();
+  getStaffByEmail.mockResolvedValue(undefined);
+  getPublicSettings.mockReset();
+  getPublicSettings.mockResolvedValue(null);
+  listBrandAssets.mockReset();
+  listBrandAssets.mockResolvedValue([]);
 });
 
 describe("listening port", () => {
@@ -255,11 +273,13 @@ describe("administrator login route", () => {
     getUserByOpenId.mockResolvedValue(ADMIN_ROW);
     const app = await bootApp(baseEnv());
     try {
+      // The owner path is the one with no email. The identity comes from OWNER_OPEN_ID, so these
+      // extra fields must have no effect at all.
       const response = await login(app, {
         password: PASSWORD,
         openId: "attacker-supplied-open-id",
         role: "admin",
-        email: "attacker@example.com",
+        name: "attacker",
       });
 
       expect(response.status).toBe(200);
@@ -269,6 +289,87 @@ describe("administrator login route", () => {
       expect(persisted.role).toBe("admin");
       expect(JSON.stringify(persisted)).not.toContain("attacker");
       expect(getUserByOpenId).toHaveBeenCalledWith(OWNER_OPEN_ID);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("does not accept the owner password against an email that is not a staff account", async () => {
+    // Supplying an email selects a staff account, and that account's own password is what is
+    // checked. The owner password must not unlock an arbitrary address — otherwise naming any
+    // mailbox would hand out a session under whatever identity the caller asked for.
+    getUserByOpenId.mockResolvedValue(ADMIN_ROW);
+    getStaffByEmail.mockResolvedValue(undefined);
+    const app = await bootApp(baseEnv());
+    try {
+      const response = await login(app, { password: PASSWORD, email: "attacker@example.com" });
+
+      expect(response.status).toBe(401);
+      expect(response.headers.getSetCookie()).toEqual([]);
+      expect(upsertUser).not.toHaveBeenCalled();
+      expect(getStaffByEmail).toHaveBeenCalledWith("attacker@example.com");
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("signs in a staff account by email, with that account's own password and role", async () => {
+    const editorPassword = "editor account password for the unit test";
+    getStaffByEmail.mockResolvedValue({
+      ...ADMIN_ROW,
+      id: 7,
+      openId: "staff_editor_under_test",
+      email: "editor@example.com",
+      name: "Editor Under Test",
+      role: "editor",
+      isActive: true,
+      mustChangePassword: true,
+      passwordHash: await hashAdminPassword(editorPassword),
+    });
+    getUserByOpenId.mockResolvedValue({
+      ...ADMIN_ROW,
+      id: 7,
+      openId: "staff_editor_under_test",
+      role: "editor",
+      mustChangePassword: true,
+    });
+
+    const app = await bootApp(baseEnv());
+    try {
+      // Mixed case and surrounding space, because that is how an address gets typed.
+      const response = await login(app, { password: editorPassword, email: " Editor@Example.com " });
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ ok: true, role: "editor", mustChangePassword: true });
+      expect(response.headers.getSetCookie()).not.toEqual([]);
+      expect(getStaffByEmail).toHaveBeenCalledWith("editor@example.com");
+      // The role persisted is the account's own, not the administrator's.
+      expect((upsertUser.mock.calls[0]![0] as Record<string, unknown>).role).toBe("editor");
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("refuses a suspended staff account even with the right password", async () => {
+    const suspendedPassword = "suspended account password for the test";
+    getStaffByEmail.mockResolvedValue({
+      ...ADMIN_ROW,
+      id: 8,
+      openId: "staff_suspended",
+      email: "suspended@example.com",
+      role: "editor",
+      isActive: false,
+      passwordHash: await hashAdminPassword(suspendedPassword),
+    });
+
+    const app = await bootApp(baseEnv());
+    try {
+      const response = await login(app, { password: suspendedPassword, email: "suspended@example.com" });
+
+      // Suspending an account has to take effect immediately, not when its cookie expires.
+      expect(response.status).toBe(401);
+      expect(response.headers.getSetCookie()).toEqual([]);
+      expect(upsertUser).not.toHaveBeenCalled();
     } finally {
       await app.close();
     }

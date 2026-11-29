@@ -183,6 +183,23 @@ export function offerImageKey(offerId: number, contentType: MediaContentType, no
   return assertValidStorageKey(`travel-corner/offers/${offerId}/${now}.${extension}`);
 }
 
+/**
+ * Build the key for a brand-image upload.
+ *
+ * As with offerImageKey the prefix is fixed here, not taken from the request: the only
+ * caller-influenced parts are the slot name — which the router has already validated against the
+ * fixed list in shared/brandAssets.ts — and the extension. A timestamp keeps a replacement from
+ * being masked by a cached copy of the old file at the same URL.
+ */
+export function brandAssetKey(slot: string, contentType: MediaContentType, now = Date.now()): string {
+  if (!/^[a-z0-9][a-z0-9-]{0,40}$/.test(slot)) {
+    throw new MediaStorageError(`Unsupported brand image slot: ${slot}`);
+  }
+  const extension = ALLOWED_MEDIA_TYPES[contentType];
+  if (!extension) throw new MediaStorageError(`Unsupported media type: ${contentType}`);
+  return assertValidStorageKey(`travel-corner/brand/${slot}/${now}.${extension}`);
+}
+
 export type PutMediaInput = {
   key: string;
   bytes: Uint8Array;

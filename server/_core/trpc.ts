@@ -1,4 +1,5 @@
 import { NOT_ADMIN_ERR_MSG, UNAUTHED_ERR_MSG } from '@shared/const';
+import { isStaffRole } from '@shared/roles';
 import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 import { ZodError, z } from "zod";
@@ -57,6 +58,12 @@ const requireUser = t.middleware(async opts => {
 
 export const protectedProcedure = t.procedure.use(requireUser);
 
+/**
+ * Administrator only: staff accounts, site settings, the legal review state.
+ *
+ * These are the operations that change who can get in and what the business claims about itself, so
+ * an editor is refused here even though they may edit every package on the site.
+ */
 export const adminProcedure = t.procedure.use(
   t.middleware(async opts => {
     const { ctx, next } = opts;
@@ -69,6 +76,31 @@ export const adminProcedure = t.procedure.use(
       ctx: {
         ...ctx,
         user: ctx.user,
+      },
+    });
+  }),
+);
+
+/**
+ * Either staff role: content management — packages, programmes, prices, images, reviews, enquiries.
+ *
+ * Separate from adminProcedure so adding an editor account does not hand out the ability to create
+ * more accounts. The role is read from the database row behind the session on every request (see
+ * `createContext`), so suspending an account or demoting it takes effect immediately rather than
+ * when its cookie happens to expire.
+ */
+export const staffProcedure = t.procedure.use(
+  t.middleware(async opts => {
+    const { ctx, next } = opts;
+
+    if (!isStaffRole(ctx.user?.role)) {
+      throw new TRPCError({ code: "FORBIDDEN", message: NOT_ADMIN_ERR_MSG });
+    }
+
+    return next({
+      ctx: {
+        ...ctx,
+        user: ctx.user!,
       },
     });
   }),
