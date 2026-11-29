@@ -25,7 +25,7 @@ CREATE TABLE `reviews` (
 	CONSTRAINT `reviews_id` PRIMARY KEY(`id`)
 );
 --> statement-breakpoint
-ALTER TABLE `users` MODIFY COLUMN `role` enum('user','editor','admin') NOT NULL DEFAULT 'user';--> statement-breakpoint
+ALTER TABLE `users` MODIFY COLUMN `role` enum('user','admin','editor') NOT NULL DEFAULT 'user';--> statement-breakpoint
 ALTER TABLE `enquiries` ADD `staffNotes` text;--> statement-breakpoint
 ALTER TABLE `enquiries` ADD `handledByUserId` int;--> statement-breakpoint
 ALTER TABLE `enquiries` ADD `handledAt` timestamp;--> statement-breakpoint

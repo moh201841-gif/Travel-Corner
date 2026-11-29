@@ -1,7 +1,7 @@
 {
   "version": "5",
   "dialect": "mysql",
-  "id": "6cfcd009-4833-4e56-ac22-589faba0971b",
+  "id": "9e4c4917-3c29-451f-8f9f-ba34ae3a8282",
   "prevId": "4272dadd-3585-47f1-a2c1-1d09ad5bd38e",
   "tables": {
     "brandAssets": {
@@ -1616,7 +1616,7 @@
         },
         "role": {
           "name": "role",
-          "type": "enum('user','editor','admin')",
+          "type": "enum('user','admin','editor')",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false,

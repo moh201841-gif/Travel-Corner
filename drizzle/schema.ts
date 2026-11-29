@@ -21,7 +21,17 @@ export const users = mysqlTable("users", {
    * staff accounts or site settings; "admin" may do everything. "user" is neither and is what an
    * ordinary authenticated visitor would be.
    */
-  role: mysqlEnum("role", ["user", "editor", "admin"]).default("user").notNull(),
+  /*
+   * Order matters to MySQL even though it does not matter to this code.
+   *
+   * MySQL stores an ENUM as a 1-based integer index, so inserting "editor" between "user" and
+   * "admin" would renumber "admin" from 2 to 3 on an existing table. Appending it instead leaves
+   * every existing row's number pointing at the same name, which makes the migration a safe,
+   * instant change on a live database rather than a table rebuild whose conversion behaviour we
+   * would have to verify. Nothing in the application compares roles by position — every check is
+   * by name (see shared/roles.ts) — so the list is ordered for the database's benefit.
+   */
+  role: mysqlEnum("role", ["user", "admin", "editor"]).default("user").notNull(),
   /**
    * scrypt digest of this account's password, in the same `scrypt$N$r$p$salt$hash` format as
    * ADMIN_PASSWORD_HASH. Null for an account that cannot sign in with a password — the bootstrap
