@@ -145,6 +145,79 @@ export function adminLoginConfigError(): string | null {
   return null;
 }
 
+/**
+ * A second rate-limit bucket, keyed by the account being attempted.
+ *
+ * The per-client bucket alone is not enough once there are several accounts: with
+ * TRUSTED_PROXY_HOPS set for a real proxy, an attacker spread across many addresses gets a fresh
+ * allowance from each one against the same mailbox. Keying a bucket on the normalised email as well
+ * caps the attempts any single account can absorb, wherever they come from. Both buckets must be
+ * clear for the password to be checked, and a success clears both.
+ *
+ * The trade-off is deliberate and stated: an attacker who knows a staff address can lock that one
+ * account out for the lockout window. For a handful of staff accounts that is the right way round —
+ * a brief lockout the owner can wait out, rather than an unbounded guessing budget.
+ */
+function accountKey(email: string): string {
+  return `account:${email}`;
+}
+
+/** Lower-cased and trimmed, so "Owner@Example.com " and "owner@example.com" are one account. */
+export function normalizeEmail(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+type Authenticated = {
+  openId: string;
+  name: string;
+  role: "admin" | "editor";
+  mustChangePassword: boolean;
+};
+
+/**
+ * The owner account configured in the environment.
+ *
+ * This is the bootstrap path and it stays exactly as it was: no email, just the password checked
+ * against ADMIN_PASSWORD_HASH. It is how the first administrator gets in to create the staff
+ * accounts, and how anybody gets back in if every account in the database is locked out or deleted,
+ * so it is never disabled by the existence of database accounts.
+ */
+async function authenticateOwner(password: string): Promise<Authenticated | null> {
+  const valid = await verifyAdminPassword(password, ENV.adminPasswordHash);
+  if (!valid) return null;
+  return {
+    openId: ENV.ownerOpenId,
+    name: "Travel Corner administrator",
+    role: "admin",
+    mustChangePassword: false,
+  };
+}
+
+/**
+ * A staff account from the database.
+ *
+ * Returns null for every failure — wrong address, wrong password, suspended account, an account
+ * with no password set — so the response cannot be used to work out which addresses exist.
+ */
+async function authenticateStaff(email: string, password: string): Promise<Authenticated | null> {
+  const account = await db.getStaffByEmail(email);
+  if (!account) return null;
+  if (!account.isActive) {
+    console.warn(`[AdminAuth] sign-in refused: the account for ${email} is suspended`);
+    return null;
+  }
+  if (!account.passwordHash) return null;
+  if (!(await verifyAdminPassword(password, account.passwordHash))) return null;
+  if (account.role !== "admin" && account.role !== "editor") return null;
+
+  return {
+    openId: account.openId,
+    name: account.name ?? email,
+    role: account.role,
+    mustChangePassword: account.mustChangePassword,
+  };
+}
+
 export function registerAdminAuthRoutes(app: Express) {
   app.post("/api/admin/login", async (req: Request, res: Response) => {
     const configError = adminLoginConfigError();
@@ -155,61 +228,79 @@ export function registerAdminAuthRoutes(app: Express) {
       return;
     }
 
-    const key = clientKey(req);
-    const remaining = lockoutRemainingMs(key);
+    const body = req.body as { password?: unknown; email?: unknown } | undefined;
+    const password = body?.password;
+    const rawEmail = typeof body?.email === "string" ? body.email : "";
+    const email = normalizeEmail(rawEmail);
+
+    // Both buckets are consulted before the password is touched, and both are charged on failure.
+    const keys = email === "" ? [clientKey(req)] : [clientKey(req), accountKey(email)];
+    const remaining = Math.max(...keys.map((key) => lockoutRemainingMs(key)));
     if (remaining > 0) {
       res.setHeader("Retry-After", String(Math.ceil(remaining / 1000)));
       res.status(429).json({ error: "Too many attempts. Try again later." });
       return;
     }
+    const chargeFailure = () => keys.forEach((key) => recordFailedAttempt(key));
 
-    const password = (req.body as { password?: unknown } | undefined)?.password;
     if (typeof password !== "string" || password.length === 0) {
-      recordFailedAttempt(key);
+      chargeFailure();
       res.status(400).json({ error: "A password is required." });
       return;
     }
 
-    const valid = await verifyAdminPassword(password, ENV.adminPasswordHash);
-    if (!valid) {
-      recordFailedAttempt(key);
-      res.status(401).json({ error: "Incorrect password." });
+    let identity: Authenticated | null = null;
+    try {
+      identity = email === "" ? await authenticateOwner(password) : await authenticateStaff(email, password);
+    } catch (error) {
+      // A database failure while looking up a staff account is not a wrong password, and saying so
+      // keeps the owner from chasing a credential problem that does not exist.
+      console.error("[AdminAuth] could not verify the sign-in:", error);
+      res.status(503).json({ error: "Administrator login is temporarily unavailable." });
       return;
     }
 
-    // Persist the administrator before issuing a session: authenticateRequest resolves the role
-    // from this row, and would otherwise try to sync the user from the OAuth server.
+    if (!identity) {
+      chargeFailure();
+      res.status(401).json({ error: email === "" ? "Incorrect password." : "Incorrect email or password." });
+      return;
+    }
+
+    // Persist before issuing a session: authenticateRequest resolves the role from this row, and
+    // would otherwise try to sync the user from the OAuth server, which does not exist off-Manus.
     try {
       await db.upsertUser({
-        openId: ENV.ownerOpenId,
-        name: "Travel Corner administrator",
+        openId: identity.openId,
+        name: identity.name,
         loginMethod: "password",
         lastSignedIn: new Date(),
-        role: "admin",
+        role: identity.role,
       });
     } catch (error) {
-      console.error("[AdminAuth] failed to persist the administrator account:", error);
+      console.error("[AdminAuth] failed to persist the staff account:", error);
       res.status(503).json({ error: "Administrator login is temporarily unavailable." });
       return;
     }
 
-    const stored = await db.getUserByOpenId(ENV.ownerOpenId);
-    if (!stored || stored.role !== "admin") {
-      console.error("[AdminAuth] administrator account missing after upsert; refusing to issue a session");
+    const stored = await db.getUserByOpenId(identity.openId);
+    if (!stored || (stored.role !== "admin" && stored.role !== "editor")) {
+      console.error("[AdminAuth] staff account missing after upsert; refusing to issue a session");
       res.status(503).json({ error: "Administrator login is temporarily unavailable." });
       return;
     }
 
-    const sessionToken = await sdk.createSessionToken(ENV.ownerOpenId, {
-      name: "Travel Corner administrator",
+    const sessionToken = await sdk.createSessionToken(identity.openId, {
+      name: identity.name,
       expiresInMs: ONE_YEAR_MS,
     });
 
-    clearFailedAttempts(key);
+    keys.forEach((key) => clearFailedAttempts(key));
     res.cookie(COOKIE_NAME, sessionToken, {
       ...getSessionCookieOptions(req),
       maxAge: ONE_YEAR_MS,
     });
-    res.status(200).json({ ok: true });
+    // `mustChangePassword` tells the dashboard to show the change-password form straight away for an
+    // account whose password was set by somebody else.
+    res.status(200).json({ ok: true, role: stored.role, mustChangePassword: stored.mustChangePassword });
   });
 }

@@ -5,6 +5,7 @@ import net from "net";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./oauth";
 import { registerStorageProxy } from "./storageProxy";
+import { registerSeoRoutes } from "./seoRoutes";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { registerAdminAuthRoutes } from "./adminAuth";
@@ -38,6 +39,9 @@ async function startServer() {
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
   registerStorageProxy(app);
+  // Before the static handler, so the generated robots.txt and sitemap.xml are what answer rather
+  // than a file of the same name that might be left in client/public.
+  registerSeoRoutes(app);
   registerOAuthRoutes(app);
   // Independent single-administrator login. Registered next to the OAuth routes so both identity
   // paths share the same session cookie and the same adminProcedure authorization gate.

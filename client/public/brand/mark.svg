@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Travel Corner">
+  <!--
+    Fallback browser icon, used until a real mark is uploaded in the admin (slot "mark").
+    Deliberately typographic: the brand's initials in the documented Atlas Navy and Coral Signal
+    (docs/brand-and-design.md), with the open-corner motif. It is not a stand-in logo and claims
+    to be nothing more than two letters in the brand colours.
+  -->
+  <rect width="64" height="64" rx="12" fill="#102C36"/>
+  <path d="M14 14h14M14 14v14" stroke="#E56F55" stroke-width="3.5" stroke-linecap="square" fill="none"/>
+  <path d="M50 50H36M50 50V36" stroke="#E56F55" stroke-width="3.5" stroke-linecap="square" fill="none"/>
+  <text x="32" y="41" font-family="Manrope, 'Segoe UI', system-ui, sans-serif" font-size="22" font-weight="800" letter-spacing="-1" text-anchor="middle" fill="#F5F0E7">TC</text>
+</svg>

@@ -15,6 +15,13 @@
       "when": 1786998778512,
       "tag": "0001_thankful_sentinels",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "5",
+      "when": 1795991529087,
+      "tag": "0002_site_trust_staff_reviews",
+      "breakpoints": true
     }
   ]
 }

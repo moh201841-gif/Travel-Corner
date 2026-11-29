@@ -23,6 +23,10 @@ function createAuthContext(): { ctx: TrpcContext; clearedCookies: CookieCall[] }
     role: "user",
     createdAt: new Date(),
     updatedAt: new Date(),
+    passwordHash: null,
+    mustChangePassword: false,
+    passwordChangedAt: null,
+    isActive: true,
     lastSignedIn: new Date(),
   };
 

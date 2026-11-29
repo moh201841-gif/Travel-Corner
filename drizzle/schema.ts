@@ -16,7 +16,34 @@ export const users = mysqlTable("users", {
   name: text("name"),
   email: varchar("email", { length: 320 }),
   loginMethod: varchar("loginMethod", { length: 64 }),
-  role: mysqlEnum("role", ["user", "admin"]).default("user").notNull(),
+  /**
+   * Staff role. "editor" may manage content (packages, Umrah programs, enquiries, media) but not
+   * staff accounts or site settings; "admin" may do everything. "user" is neither and is what an
+   * ordinary authenticated visitor would be.
+   */
+  /*
+   * Order matters to MySQL even though it does not matter to this code.
+   *
+   * MySQL stores an ENUM as a 1-based integer index, so inserting "editor" between "user" and
+   * "admin" would renumber "admin" from 2 to 3 on an existing table. Appending it instead leaves
+   * every existing row's number pointing at the same name, which makes the migration a safe,
+   * instant change on a live database rather than a table rebuild whose conversion behaviour we
+   * would have to verify. Nothing in the application compares roles by position — every check is
+   * by name (see shared/roles.ts) — so the list is ordered for the database's benefit.
+   */
+  role: mysqlEnum("role", ["user", "admin", "editor"]).default("user").notNull(),
+  /**
+   * scrypt digest of this account's password, in the same `scrypt$N$r$p$salt$hash` format as
+   * ADMIN_PASSWORD_HASH. Null for an account that cannot sign in with a password — the bootstrap
+   * owner, whose digest lives in the environment, and any non-staff row.
+   */
+  passwordHash: text("passwordHash"),
+  /** Set when an administrator creates the account, so the first sign-in can force a change. */
+  mustChangePassword: boolean("mustChangePassword").default(false).notNull(),
+  /** Null until the account has set its own password. */
+  passwordChangedAt: timestamp("passwordChangedAt"),
+  /** An account can be suspended without deleting it, which would orphan its enquiry notes. */
+  isActive: boolean("isActive").default(true).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
   lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull(),
@@ -174,6 +201,77 @@ export const siteSettings = mysqlTable("siteSettings", {
   businessHoursEn: text("businessHoursEn"),
   businessHoursAr: text("businessHoursAr"),
   supportPhone: varchar("supportPhone", { length: 40 }),
+
+  /**
+   * Trust fields. Every one of these is blank until the owner enters it, and the public page hides
+   * the block that would show it rather than printing a placeholder — a travel agency that displays
+   * an invented licence number or address is making a claim it cannot stand behind.
+   */
+  /** Company licence or tourism registration number, exactly as issued. */
+  licenseNumber: varchar("licenseNumber", { length: 120 }),
+  /** The authority that issued it, so the number is attributable. */
+  licenseAuthorityEn: varchar("licenseAuthorityEn", { length: 180 }),
+  licenseAuthorityAr: varchar("licenseAuthorityAr", { length: 180 }),
+  /** Registered company name, where it differs from the trading name. */
+  legalNameEn: varchar("legalNameEn", { length: 180 }),
+  legalNameAr: varchar("legalNameAr", { length: 180 }),
+
+  /** Absolute origin of the live site, e.g. https://travelcorner.example. Drives canonical URLs. */
+  siteUrl: varchar("siteUrl", { length: 255 }),
+
+  /** Where new enquiry notifications are sent. No notification is attempted while this is blank. */
+  notificationEmail: varchar("notificationEmail", { length: 320 }),
+
+  /** Set once a lawyer has reviewed the legal pages; until then the admin shows a standing notice. */
+  legalReviewedAt: timestamp("legalReviewedAt"),
+  legalReviewedBy: varchar("legalReviewedBy", { length: 180 }),
+
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+/**
+ * Customer reviews, entered by staff from what a customer actually said.
+ *
+ * The table starts empty and the public section is hidden entirely until there is at least one
+ * published row, because an empty "what our customers say" heading reads as a missing feature and a
+ * fabricated one is a lie about a real person.
+ */
+export const reviews = mysqlTable("reviews", {
+  id: int("id").autoincrement().primaryKey(),
+  /** The reviewer's name as they agreed it may be shown. */
+  authorName: varchar("authorName", { length: 160 }).notNull(),
+  /** Optional: the trip this review is about, in the staff member's words. */
+  tripLabelEn: varchar("tripLabelEn", { length: 180 }),
+  tripLabelAr: varchar("tripLabelAr", { length: 180 }),
+  /** The review text. At least one language must be filled; the other may be left blank. */
+  bodyEn: text("bodyEn"),
+  bodyAr: text("bodyAr"),
+  /** 1–5, or null when the customer gave words but no score. */
+  rating: int("rating"),
+  /** When the customer gave the review, which is not when the row was created. */
+  reviewedOn: timestamp("reviewedOn"),
+  /** Draft rows stay invisible to the public until staff publish them. */
+  isPublished: boolean("isPublished").default(false).notNull(),
+  sortOrder: int("sortOrder").default(0).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+/**
+ * Upload slots for the fixed brand images.
+ *
+ * Nine images were served by the old Manus storage and now 404. Rather than hard-coding more URLs
+ * that can rot, each slot is a row the owner fills from the admin: `slot` is the stable key the code
+ * asks for, `url` is whatever was uploaded for it. While a slot is empty the site uses a built-in
+ * fallback (a text wordmark, a plain gradient hero) instead of a broken image.
+ */
+export const brandAssets = mysqlTable("brandAssets", {
+  id: int("id").autoincrement().primaryKey(),
+  /** Stable key from shared/brandAssets.ts, e.g. "logo" or "hero". */
+  slot: varchar("slot", { length: 64 }).notNull().unique(),
+  url: text("url"),
+  altEn: varchar("altEn", { length: 240 }),
+  altAr: varchar("altAr", { length: 240 }),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
 
@@ -197,6 +295,14 @@ export const enquiries = mysqlTable("enquiries", {
   language: mysqlEnum("language", ["ar", "en"]),
   travellerNotes: text("travellerNotes"),
   status: mysqlEnum("status", ["new", "contacted", "qualified", "closed"]).default("new").notNull(),
+  /** Staff-only working notes. Never shown to the person who sent the enquiry. */
+  staffNotes: text("staffNotes"),
+  /** The staff account that last changed the status or the notes. */
+  handledByUserId: int("handledByUserId").references(() => users.id),
+  handledAt: timestamp("handledAt"),
+  /** Whether the new-enquiry notification was sent, so a mail outage is visible rather than silent. */
+  notifiedAt: timestamp("notifiedAt"),
+  notifyError: varchar("notifyError", { length: 255 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -208,3 +314,7 @@ export type UmrahProgram = typeof umrahPrograms.$inferSelect;
 export type UmrahRateRow = typeof umrahRateRows.$inferSelect;
 export type SiteSettings = typeof siteSettings.$inferSelect;
 export type Enquiry = typeof enquiries.$inferSelect;
+export type Review = typeof reviews.$inferSelect;
+export type InsertReview = typeof reviews.$inferInsert;
+export type BrandAsset = typeof brandAssets.$inferSelect;
+export type StaffRole = "editor" | "admin";

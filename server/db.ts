@@ -1,8 +1,8 @@
-import { and, asc, eq, gte, inArray, isNull, lt, lte, ne, or } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, ne, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import { MULTI_RATE_HEADLINE_PRICE_ERR_MSG, MULTI_RATE_UMRAH_PRICE_ERR_MSG } from "@shared/const";
 import { hasCurrentRatePeriod, isOfferPubliclyVisible, isRatePeriodCurrent, isUmrahProgramPubliclyVisible, shouldAutoExpireOffer, shouldAutoExpireUmrahProgram } from "@shared/lifecycle";
-import { campaigns, enquiries, InsertUser, offerRatePeriods, siteSettings, travelOffers, umrahPrograms, umrahRateRows, users } from "../drizzle/schema";
+import { brandAssets, campaigns, enquiries, InsertUser, offerRatePeriods, reviews, siteSettings, travelOffers, umrahPrograms, umrahRateRows, users } from "../drizzle/schema";
 import { databaseConnectionOptions } from "./databaseSsl";
 import { withOperatorSafeDbErrors } from "./dbErrors";
 import { ENV } from './_core/env';
@@ -195,12 +195,29 @@ export async function getPublicOfferBySlug(slug: string) {
 }
 
 /** The public Umrah listing is separate from leisure travel to retain its distinct product structure. */
+/**
+ * SQL-side visibility for an Umrah program: published, not hidden or expired, and not already
+ * departed. Extracted so the public list, the public detail read and the sitemap cannot drift —
+ * a sitemap that advertises a departed program sends search traffic to a 404.
+ *
+ * As with offers, the shared `isUmrahProgramPubliclyVisible` predicate still makes the final call on
+ * each row; this only narrows what is fetched.
+ */
+function currentUmrahVisibility(now: Date) {
+  return and(
+    eq(umrahPrograms.isActive, true),
+    ne(umrahPrograms.availability, "hidden"),
+    ne(umrahPrograms.availability, "expired"),
+    or(isNull(umrahPrograms.departureAt), gte(umrahPrograms.departureAt, now)),
+  );
+}
+
 export async function listPublicUmrahPrograms() {
   const db = await getDb();
   if (!db) return [];
   const now = new Date();
   await applyPublicLifecycleRules(now);
-  const rows = await db.select().from(umrahPrograms).where(and(eq(umrahPrograms.isActive, true), ne(umrahPrograms.availability, "hidden"), ne(umrahPrograms.availability, "expired"), or(isNull(umrahPrograms.departureAt), gte(umrahPrograms.departureAt, now)))).orderBy(asc(umrahPrograms.departureAt));
+  const rows = await db.select().from(umrahPrograms).where(currentUmrahVisibility(now)).orderBy(asc(umrahPrograms.departureAt));
   const programs = rows.filter((program) => isUmrahProgramPubliclyVisible(program, now));
   if (programs.length === 0) return [];
   const rates = await db.select().from(umrahRateRows).where(inArray(umrahRateRows.programId, programs.map((item) => item.id))).orderBy(asc(umrahRateRows.price));
@@ -212,7 +229,7 @@ export async function getPublicUmrahProgramBySlug(slug: string) {
   if (!db) return undefined;
   const now = new Date();
   await applyPublicLifecycleRules(now);
-  const programs = await db.select().from(umrahPrograms).where(and(eq(umrahPrograms.slug, slug), eq(umrahPrograms.isActive, true), ne(umrahPrograms.availability, "hidden"), ne(umrahPrograms.availability, "expired"), or(isNull(umrahPrograms.departureAt), gte(umrahPrograms.departureAt, now)))).limit(1);
+  const programs = await db.select().from(umrahPrograms).where(and(eq(umrahPrograms.slug, slug), currentUmrahVisibility(now))).limit(1);
   const program = programs[0];
   if (!program || !isUmrahProgramPubliclyVisible(program, now)) return undefined;
   const rates = await db.select().from(umrahRateRows).where(eq(umrahRateRows.programId, program.id)).orderBy(asc(umrahRateRows.price));
@@ -238,8 +255,31 @@ export type NewEnquiry = typeof enquiries.$inferInsert;
 export async function createEnquiry(data: NewEnquiry) {
   const db = await getDb();
   if (!db) throw new Error("The enquiry service is unavailable.");
-  const result = await db.insert(enquiries).values(data);
+  const result = await withOperatorSafeDbErrors("createEnquiry", () => db.insert(enquiries).values(data));
   return { id: result[0].insertId };
+}
+
+/**
+ * Record the outcome of a new-enquiry notification.
+ *
+ * Written separately from the insert, and never allowed to throw: the enquiry is already saved and
+ * a mail problem must not turn into a failed form submission for the visitor. An unrecorded
+ * outcome is still visible in the inbox as "not notified".
+ */
+export async function recordEnquiryNotification(
+  id: number,
+  outcome: { sentAt?: Date; error?: string }
+): Promise<void> {
+  try {
+    const db = await getDb();
+    if (!db) return;
+    await db
+      .update(enquiries)
+      .set({ notifiedAt: outcome.sentAt ?? null, notifyError: outcome.error?.slice(0, 250) ?? null })
+      .where(eq(enquiries.id, id));
+  } catch (error) {
+    console.error(`[Database] could not record the notification outcome for enquiry #${id}:`, error);
+  }
 }
 
 /** Minimal administrator list intended for the first content-management workspace. */
@@ -446,4 +486,371 @@ export async function replaceUmrahRates(programId: number, rates: AdminUmrahRate
     await tx.update(umrahPrograms).set({ lastUpdatedAt: new Date() }).where(eq(umrahPrograms.id, programId));
     return { success: true };
   }));
+}
+
+// ---------------------------------------------------------------------------
+// Site settings
+//
+// One row holds the agency's own details. Every field is optional and the public pages hide the
+// block that would show an empty one, so the site never prints a placeholder address or an invented
+// licence number. `getPublicSettings` above is the read path; this is the admin write path.
+// ---------------------------------------------------------------------------
+
+export type SettingsPatch = Partial<Omit<typeof siteSettings.$inferInsert, "id" | "updatedAt">>;
+
+/**
+ * Create or update the single settings row.
+ *
+ * The row is addressed by its actual id rather than a hard-coded `1`: the table is autoincrement and
+ * a database restored from a dump can easily have its only row at a different id, which an
+ * `eq(id, 1)` update would silently miss — leaving the operator's save appearing to succeed while
+ * changing nothing.
+ */
+export async function saveSiteSettings(patch: SettingsPatch) {
+  const db = await getDb();
+  if (!db) throw new Error("The settings service is unavailable.");
+
+  return withOperatorSafeDbErrors("saveSiteSettings", async () => {
+    const existing = await db.select({ id: siteSettings.id }).from(siteSettings).limit(1);
+    const current = existing[0];
+    if (current) {
+      await db.update(siteSettings).set(patch).where(eq(siteSettings.id, current.id));
+      return { id: current.id };
+    }
+    const inserted = await db.insert(siteSettings).values(patch);
+    return { id: Number(inserted[0]?.insertId ?? 0) };
+  });
+}
+
+/** The full settings row for the admin editor, including fields the public read never returns. */
+export async function getAdminSettings() {
+  const db = await getDb();
+  if (!db) return null;
+  const rows = await db.select().from(siteSettings).limit(1);
+  return rows[0] ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// Reviews
+// ---------------------------------------------------------------------------
+
+/**
+ * Published reviews for the public page, newest-curated first.
+ *
+ * Returns an empty array until staff publish one, and the public section is hidden on an empty
+ * array rather than rendering an empty heading.
+ */
+export async function listPublicReviews() {
+  const db = await getDb();
+  if (!db) return [];
+  try {
+    return await db
+      .select()
+      .from(reviews)
+      .where(eq(reviews.isPublished, true))
+      .orderBy(asc(reviews.sortOrder), desc(reviews.reviewedOn));
+  } catch (error) {
+    // A missing table (migration not yet applied) must not take the homepage down with it: the
+    // reviews section is optional by design, so an unavailable read degrades to "no reviews".
+    console.error("[Database] could not read reviews:", error);
+    return [];
+  }
+}
+
+/** Every review, draft rows included, for the admin list. */
+export async function listAdminReviews() {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(reviews).orderBy(asc(reviews.sortOrder), desc(reviews.createdAt));
+}
+
+export type ReviewInput = {
+  id?: number;
+  authorName: string;
+  tripLabelEn?: string;
+  tripLabelAr?: string;
+  bodyEn?: string;
+  bodyAr?: string;
+  rating?: number;
+  reviewedOn?: Date;
+  isPublished: boolean;
+  sortOrder?: number;
+};
+
+export async function saveReview(input: ReviewInput) {
+  const db = await getDb();
+  if (!db) throw new Error("The reviews service is unavailable.");
+
+  const patch = {
+    authorName: input.authorName,
+    tripLabelEn: input.tripLabelEn || null,
+    tripLabelAr: input.tripLabelAr || null,
+    bodyEn: input.bodyEn || null,
+    bodyAr: input.bodyAr || null,
+    rating: input.rating ?? null,
+    reviewedOn: input.reviewedOn ?? null,
+    isPublished: input.isPublished,
+    sortOrder: input.sortOrder ?? 0,
+  };
+
+  return withOperatorSafeDbErrors("saveReview", async () => {
+    if (input.id) {
+      await db.update(reviews).set(patch).where(eq(reviews.id, input.id));
+      return { id: input.id };
+    }
+    const inserted = await db.insert(reviews).values(patch);
+    return { id: Number(inserted[0]?.insertId ?? 0) };
+  });
+}
+
+export async function deleteReview(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("The reviews service is unavailable.");
+  await withOperatorSafeDbErrors("deleteReview", () => db.delete(reviews).where(eq(reviews.id, id)));
+  return { success: true };
+}
+
+// ---------------------------------------------------------------------------
+// Brand assets
+// ---------------------------------------------------------------------------
+
+/** Every brand-image slot row. Slots with no row yet are simply absent from the result. */
+export async function listBrandAssets() {
+  const db = await getDb();
+  if (!db) return [];
+  try {
+    return await db.select().from(brandAssets);
+  } catch (error) {
+    // As with reviews: an unapplied migration degrades to "nothing uploaded", which renders the
+    // built-in fallbacks, rather than breaking every page that shows the logo.
+    console.error("[Database] could not read brand assets:", error);
+    return [];
+  }
+}
+
+/** Point a slot at an uploaded image, or clear it by passing null. */
+export async function saveBrandAsset(
+  slot: string,
+  patch: { url?: string | null; altEn?: string | null; altAr?: string | null }
+) {
+  const db = await getDb();
+  if (!db) throw new Error("The media service is unavailable.");
+
+  return withOperatorSafeDbErrors("saveBrandAsset", async () => {
+    const existing = await db.select({ id: brandAssets.id }).from(brandAssets).where(eq(brandAssets.slot, slot)).limit(1);
+    const current = existing[0];
+    if (current) {
+      await db.update(brandAssets).set(patch).where(eq(brandAssets.id, current.id));
+      return { slot };
+    }
+    await db.insert(brandAssets).values({ slot, ...patch });
+    return { slot };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Enquiries inbox
+// ---------------------------------------------------------------------------
+
+export type EnquiryStatus = "new" | "contacted" | "qualified" | "closed";
+
+/**
+ * The staff inbox. Newest first, because the useful question is always "what came in today".
+ *
+ * `limit` is capped by the caller's schema; this is not a public route, but an unbounded select on a
+ * table that grows with every website visitor is a slow query waiting to happen.
+ */
+export async function listEnquiries(filter?: { status?: EnquiryStatus; limit?: number }) {
+  const db = await getDb();
+  if (!db) return [];
+  const limit = Math.min(Math.max(filter?.limit ?? 200, 1), 1000);
+  const base = db.select().from(enquiries).$dynamic();
+  const scoped = filter?.status ? base.where(eq(enquiries.status, filter.status)) : base;
+  return scoped.orderBy(desc(enquiries.createdAt)).limit(limit);
+}
+
+/** Counts per status, so the inbox can show how much is waiting without loading every row. */
+export async function enquiryStatusCounts(): Promise<Record<EnquiryStatus, number>> {
+  const counts: Record<EnquiryStatus, number> = { new: 0, contacted: 0, qualified: 0, closed: 0 };
+  const db = await getDb();
+  if (!db) return counts;
+  const rows = await db
+    .select({ status: enquiries.status, total: count() })
+    .from(enquiries)
+    .groupBy(enquiries.status);
+  for (const row of rows) {
+    const status = row.status as EnquiryStatus;
+    if (status in counts) counts[status] = Number(row.total ?? 0);
+  }
+  return counts;
+}
+
+/** Update the workflow fields of one enquiry. Customer-supplied fields are never touched here. */
+export async function updateEnquiry(
+  id: number,
+  patch: { status?: EnquiryStatus; staffNotes?: string | null },
+  handledByUserId?: number
+) {
+  const db = await getDb();
+  if (!db) throw new Error("The enquiry service is unavailable.");
+
+  const update: Record<string, unknown> = { handledAt: new Date() };
+  if (patch.status !== undefined) update.status = patch.status;
+  if (patch.staffNotes !== undefined) update.staffNotes = patch.staffNotes;
+  if (handledByUserId !== undefined) update.handledByUserId = handledByUserId;
+
+  await withOperatorSafeDbErrors("updateEnquiry", () =>
+    db.update(enquiries).set(update).where(eq(enquiries.id, id))
+  );
+  return { success: true };
+}
+
+// ---------------------------------------------------------------------------
+// Staff accounts
+// ---------------------------------------------------------------------------
+
+/** Staff rows for the account manager. The password digest is never selected. */
+export async function listStaffAccounts() {
+  const db = await getDb();
+  if (!db) return [];
+  const rows = await db
+    .select({
+      id: users.id,
+      openId: users.openId,
+      name: users.name,
+      email: users.email,
+      role: users.role,
+      isActive: users.isActive,
+      mustChangePassword: users.mustChangePassword,
+      passwordChangedAt: users.passwordChangedAt,
+      lastSignedIn: users.lastSignedIn,
+      createdAt: users.createdAt,
+    })
+    .from(users)
+    .where(inArray(users.role, ["admin", "editor"]))
+    .orderBy(asc(users.email));
+  return rows;
+}
+
+/** One staff account by its sign-in email, including the digest, for the login route only. */
+export async function getStaffByEmail(email: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const rows = await db.select().from(users).where(eq(users.email, email)).limit(1);
+  const row = rows[0];
+  if (!row) return undefined;
+  if (row.role !== "admin" && row.role !== "editor") return undefined;
+  return row;
+}
+
+export async function getUserById(id: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const rows = await db.select().from(users).where(eq(users.id, id)).limit(1);
+  return rows[0];
+}
+
+export type StaffAccountInput = {
+  email: string;
+  name: string;
+  role: "admin" | "editor";
+  passwordHash: string;
+  mustChangePassword?: boolean;
+};
+
+/**
+ * Create a staff account.
+ *
+ * `openId` is the primary identity across this codebase (the session cookie carries it), so a
+ * password account still needs one. It is derived from a random value rather than from the email,
+ * because an openId built from an address would change if the address were ever corrected — and the
+ * session, the enquiry attribution and the admin row would all point at a user that no longer
+ * exists.
+ */
+export async function createStaffAccount(input: StaffAccountInput & { openId: string }) {
+  const db = await getDb();
+  if (!db) throw new Error("The staff account service is unavailable.");
+
+  return withOperatorSafeDbErrors("createStaffAccount", async () => {
+    const inserted = await db.insert(users).values({
+      openId: input.openId,
+      email: input.email,
+      name: input.name,
+      role: input.role,
+      passwordHash: input.passwordHash,
+      mustChangePassword: input.mustChangePassword ?? true,
+      loginMethod: "password",
+      isActive: true,
+    });
+    return { id: Number(inserted[0]?.insertId ?? 0) };
+  });
+}
+
+/** Change a staff account's role or active flag. Cannot change a password; see setStaffPassword. */
+export async function updateStaffAccount(
+  id: number,
+  patch: { role?: "admin" | "editor"; isActive?: boolean; name?: string }
+) {
+  const db = await getDb();
+  if (!db) throw new Error("The staff account service is unavailable.");
+  await withOperatorSafeDbErrors("updateStaffAccount", () => db.update(users).set(patch).where(eq(users.id, id)));
+  return { success: true };
+}
+
+/** Store a new password digest. `mustChangePassword` is cleared when the owner set it themselves. */
+export async function setStaffPassword(
+  id: number,
+  passwordHash: string,
+  options: { mustChangePassword: boolean }
+) {
+  const db = await getDb();
+  if (!db) throw new Error("The staff account service is unavailable.");
+  await withOperatorSafeDbErrors("setStaffPassword", () =>
+    db
+      .update(users)
+      .set({
+        passwordHash,
+        mustChangePassword: options.mustChangePassword,
+        passwordChangedAt: new Date(),
+      })
+      .where(eq(users.id, id))
+  );
+  return { success: true };
+}
+
+/** How many active administrators exist, so the last one cannot be demoted or suspended. */
+export async function activeAdminCount(): Promise<number> {
+  const db = await getDb();
+  if (!db) return 0;
+  const rows = await db
+    .select({ total: count() })
+    .from(users)
+    .where(and(eq(users.role, "admin"), eq(users.isActive, true)));
+  return Number(rows[0]?.total ?? 0);
+}
+
+// ---------------------------------------------------------------------------
+// Sitemap support
+// ---------------------------------------------------------------------------
+
+/** Slugs and timestamps of the publicly visible records, for sitemap.xml. */
+export async function listSitemapRecords(now = new Date()) {
+  const db = await getDb();
+  if (!db) return { offers: [], programs: [] };
+  try {
+    const offers = await db
+      .select({ slug: travelOffers.slug, updatedAt: travelOffers.updatedAt })
+      .from(travelOffers)
+      .where(currentOfferVisibility(now));
+    const programs = await db
+      .select({ slug: umrahPrograms.slug, updatedAt: umrahPrograms.updatedAt })
+      .from(umrahPrograms)
+      .where(currentUmrahVisibility(now));
+    return { offers, programs };
+  } catch (error) {
+    // A sitemap that lists only the static pages is far better than a 500 at /sitemap.xml, which
+    // would make a search engine drop the whole file.
+    console.error("[Database] could not read sitemap records:", error);
+    return { offers: [], programs: [] };
+  }
 }

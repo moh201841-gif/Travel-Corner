@@ -1,14 +1,26 @@
 /**
  * Travel Corner shell — Atlas Journal editorial system.
- * It pairs a composed navigation and utility footer with language-aware routes and configuration-safe actions.
+ *
+ * Pairs a composed navigation and utility footer with language-aware routes and
+ * configuration-safe actions. "Configuration-safe" is the operating rule: a contact action is
+ * rendered only when the number behind it has been entered in the admin, so the site never offers
+ * a button that goes nowhere.
+ *
+ * The brand lockup uses `BrandLockup`, which falls back to the typographic wordmark while no logo
+ * has been uploaded — the logo URL used to point at the retired Manus storage and 404 on every
+ * page load.
  */
-import { Menu, MessageCircle, X, ArrowUpRight, ChevronRight } from "lucide-react";
+import { Menu, X, ArrowUpRight, ChevronRight } from "lucide-react";
 import { ReactNode, useState } from "react";
 import { useLocation } from "wouter";
-import { toast } from "sonner";
-import { assetUrls, Language, siteCopy } from "@/data/travelData";
-import { trpc } from "@/lib/trpc";
+import { Language, siteCopy } from "@/data/travelData";
+import { BrandLockup } from "@/components/BrandImage";
+import { ContactActions } from "@/components/ConversionSections";
+import { CookieNotice } from "@/components/CookieNotice";
+import { useTrustDetails, telHref } from "@/lib/siteData";
 import { buildWhatsAppUrl } from "@/lib/whatsapp";
+import { LEGAL_PAGE_KEYS, LEGAL_PAGE_LABELS } from "@shared/legalContent";
+import { staticPagePath } from "@shared/seo";
 
 type LayoutProps = { lang: Language; children: ReactNode; active?: string };
 
@@ -17,7 +29,7 @@ const navKeys = ["destinations", "packages", "umrah", "services", "plan", "about
 export function TravelLayout({ lang, children, active }: LayoutProps) {
   const [, navigate] = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { data: settings } = trpc.travel.settings.useQuery();
+  const details = useTrustDetails(lang);
   const t = siteCopy[lang];
   const isAr = lang === "ar";
 
@@ -35,11 +47,12 @@ export function TravelLayout({ lang, children, active }: LayoutProps) {
     navigate(normalized);
   };
 
-  const openWhatsApp = (context?: string) => {
-    const message = context ?? (isAr ? "مرحباً ترافل كورنر، أود الاستفسار عن أحد العروض." : "Hello Travel Corner, I would like to ask about one of your offers.");
-    const url = buildWhatsAppUrl(settings?.whatsappNumber, message);
-    if (url) window.open(url, "_blank", "noopener,noreferrer");
-  };
+  const whatsappUrl = buildWhatsAppUrl(
+    details.whatsapp,
+    isAr
+      ? "مرحباً ترافل كورنر، أود الاستفسار عن أحد العروض."
+      : "Hello Travel Corner, I would like to ask about one of your offers."
+  );
 
   return (
     <div className="site-shell" dir={isAr ? "rtl" : "ltr"} lang={lang}>
@@ -49,8 +62,7 @@ export function TravelLayout({ lang, children, active }: LayoutProps) {
       </div>
       <header className="site-header">
         <button className="brand-lockup official-lockup" onClick={() => navigate(destinationFor("home"))} aria-label="Travel Corner home">
-          <img className="brand-mark official-brand-mark" src={assetUrls.mark} alt="Travel Corner" />
-          <span className="official-wordmark" dir="ltr"><b>Travel</b><em>Corner</em><i aria-hidden="true" /></span>
+          <BrandLockup lang={lang} />
         </button>
         <nav className="desktop-nav" aria-label={isAr ? "التنقل الأساسي" : "Primary navigation"}>
           {navKeys.slice(0, 5).map((key) => (
@@ -73,7 +85,7 @@ export function TravelLayout({ lang, children, active }: LayoutProps) {
       {mobileOpen && (
         <div className="mobile-menu" role="dialog" aria-modal="true" aria-label={isAr ? "قائمة التنقل" : "Navigation menu"}>
           <div className="mobile-menu-head">
-            <div className="brand-lockup static official-lockup"><img className="brand-mark official-brand-mark" src={assetUrls.mark} alt="Travel Corner" /><span className="official-wordmark" dir="ltr"><b>Travel</b><em>Corner</em><i aria-hidden="true" /></span></div>
+            <div className="brand-lockup static official-lockup"><BrandLockup lang={lang} /></div>
             <button className="menu-close" onClick={() => setMobileOpen(false)} aria-label={isAr ? "إغلاق القائمة" : "Close menu"}><X size={23} /></button>
           </div>
           <div className="mobile-nav-links">
@@ -91,14 +103,66 @@ export function TravelLayout({ lang, children, active }: LayoutProps) {
 
       <footer className="site-footer">
         <div className="footer-top">
-          <div className="footer-brand"><div className="brand-lockup static official-lockup"><img className="brand-mark official-brand-mark" src={assetUrls.mark} alt="Travel Corner" /><span className="official-wordmark" dir="ltr"><b>Travel</b><em>Corner</em><i aria-hidden="true" /></span></div><p>{isAr ? "ركنك الهادئ لخطة سفر مدروسة، من أول فكرة حتى لحظة الانطلاق." : "Your considered corner for travel that begins with a better conversation."}</p></div>
+          <div className="footer-brand">
+            <div className="brand-lockup static official-lockup"><BrandLockup lang={lang} /></div>
+            <p>{isAr ? "ركنك الهادئ لخطة سفر مدروسة، من أول فكرة حتى لحظة الانطلاق." : "Your considered corner for travel that begins with a better conversation."}</p>
+          </div>
           <div className="footer-links"><span>{isAr ? "استكشف" : "Explore"}</span>{(["destinations", "packages", "umrah", "inspiration"] as const).map((key) => <button key={key} onClick={() => navigate(destinationFor(key))}>{t.nav[key]}</button>)}</div>
           <div className="footer-links"><span>{isAr ? "خطط" : "Plan"}</span>{(["services", "plan", "contact"] as const).map((key) => <button key={key} onClick={() => navigate(destinationFor(key))}>{t.nav[key]}</button>)}</div>
-          <div className="footer-status"><span className="status-label">{isAr ? "للحجز والاستفسار" : "Bookings & enquiries"}</span>{settings?.primaryPhone && <p>{settings.primaryPhone}</p>}{settings?.whatsappNumber && <button onClick={() => openWhatsApp()}>{isAr ? `واتساب ${settings.whatsappNumber}` : `WhatsApp ${settings.whatsappNumber}`}<ArrowUpRight size={16} /></button>}<button onClick={() => navigate(destinationFor("contact"))}>{t.contact}<ArrowUpRight size={16} /></button></div>
+          {/*
+            The legal pages. Linked from every page of the site because that is where a visitor
+            expects to find them, and because a policy nobody can reach is not a policy.
+          */}
+          <div className="footer-links">
+            <span>{isAr ? "معلومات قانونية" : "Legal"}</span>
+            {LEGAL_PAGE_KEYS.map((key) => (
+              <button key={key} onClick={() => navigate(staticPagePath(lang, key))}>
+                {LEGAL_PAGE_LABELS[key][lang]}
+              </button>
+            ))}
+          </div>
+          <div className="footer-status">
+            <span className="status-label">{isAr ? "للحجز والاستفسار" : "Bookings & enquiries"}</span>
+            {details.phones.map((phone) => {
+              const href = telHref(phone);
+              return href ? (
+                <p key={phone}>
+                  <a href={href} dir="ltr">{phone}</a>
+                </p>
+              ) : (
+                <p key={phone} dir="ltr">{phone}</p>
+              );
+            })}
+            {whatsappUrl && details.whatsapp && (
+              <a href={whatsappUrl} target="_blank" rel="noopener noreferrer">
+                {isAr ? `واتساب ${details.whatsapp}` : `WhatsApp ${details.whatsapp}`}
+                <ArrowUpRight size={16} />
+              </a>
+            )}
+            {details.email && (
+              <p>
+                <a href={`mailto:${details.email}`} dir="ltr">{details.email}</a>
+              </p>
+            )}
+            <button onClick={() => navigate(destinationFor("contact"))}>{t.contact}<ArrowUpRight size={16} /></button>
+          </div>
         </div>
-        <div className="footer-bottom"><span>© {new Date().getFullYear()} Travel Corner</span><span>{isAr ? "الأسعار وتواريخ السفر تخضع للتأكيد قبل الحجز." : "Rates and travel dates are confirmed before booking."}</span></div>
+        <div className="footer-bottom">
+          <span>© {new Date().getFullYear()} {details.legalName ?? "Travel Corner"}</span>
+          {/* The licence number belongs in the footer of every page once it is entered, and nowhere
+              at all until then. */}
+          {details.license && (
+            <span dir="ltr" className="footer-licence">
+              {isAr ? "ترخيص" : "Licence"} {details.license.number}
+            </span>
+          )}
+          <span>{isAr ? "الأسعار وتواريخ السفر تخضع للتأكيد قبل الحجز." : "Rates and travel dates are confirmed before booking."}</span>
+        </div>
       </footer>
-      {settings?.whatsappNumber && <button className="whatsapp-float" onClick={() => openWhatsApp()} aria-label={t.whatsapp}><MessageCircle size={20} /><span>{isAr ? "واتساب" : "WhatsApp"}</span></button>}
+
+      {/* Sticky WhatsApp and call buttons, on every page. Each appears only if its number is set. */}
+      <ContactActions lang={lang} />
+      <CookieNotice lang={lang} />
     </div>
   );
 }

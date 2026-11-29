@@ -9,7 +9,7 @@ function createPublicContext(): TrpcContext {
 
 function createNonAdminContext(): TrpcContext {
   return {
-    user: { id: 2, openId: "regular-travel-user", name: "Regular user", email: "user@example.com", loginMethod: "manus", role: "user", createdAt: new Date(), updatedAt: new Date(), lastSignedIn: new Date() },
+    user: { id: 2, openId: "regular-travel-user", name: "Regular user", email: "user@example.com", loginMethod: "manus", role: "user", createdAt: new Date(), updatedAt: new Date(), passwordHash: null, mustChangePassword: false, passwordChangedAt: null, isActive: true, lastSignedIn: new Date() },
     req: { protocol: "https", headers: {} } as TrpcContext["req"],
     res: {} as TrpcContext["res"],
   };

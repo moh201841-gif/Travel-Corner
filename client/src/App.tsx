@@ -13,6 +13,7 @@ import Home from "./pages/Home";
 import { TravelAdminPage } from "./pages/TravelAdmin";
 import { OfficialOfferDetailPage, OfficialOffersPage, UmrahProgramDetailPage, UmrahProgramsPage } from "./pages/OfficialOffers";
 import { DestinationsPage, PlanTripPage, StandardPage } from "./pages/TravelPages";
+import { LegalRoute } from "./pages/LegalPages";
 function Router() {
   const [location] = useLocation();
 
@@ -35,6 +36,14 @@ function Router() {
     <Route path="/:lang/umrah" component={UmrahProgramsPage} />
     <Route path="/:lang/destinations" component={DestinationsPage} />
     <Route path="/:lang/plan-your-trip" component={PlanTripPage} />
+    {/*
+      The legal pages. Declared before the catch-all `/:lang/:page`, which would otherwise swallow
+      them and render the "about" fallback, and declared explicitly rather than folded into
+      StandardPage because their content, layout and draft notice are all different.
+    */}
+    <Route path="/:lang/privacy" component={() => <LegalRoute pageKey="privacy" />} />
+    <Route path="/:lang/terms" component={() => <LegalRoute pageKey="terms" />} />
+    <Route path="/:lang/booking-policy" component={() => <LegalRoute pageKey="booking-policy" />} />
     <Route path="/:lang/:page" component={StandardPage} />
     <Route component={() => <Home lang="en" />} />
   </Switch>;

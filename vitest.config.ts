@@ -24,6 +24,10 @@ export default defineConfig({
       "client/**/*.test.ts",
       "client/**/*.test.tsx",
       "client/**/*.spec.ts",
+      // shared/ holds logic both ends depend on — page metadata, the legal and FAQ copy, the brand
+      // slots. It was not covered by any pattern, so a test file placed beside that code was
+      // silently never run.
+      "shared/**/*.test.ts",
     ],
   },
 });
